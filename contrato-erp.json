@@ -1,0 +1,1720 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "ERP Orders — Clientes, Produtos, Fornecedores e Estoque",
+    "version": "1.0.0",
+    "description": "Contrato de 4 funcionalidades novas para o ERP de exemplo da disciplina\n(https://github.com/op1154/integration), que hoje só tem Pedidos (`/api/orders`).\n\n| Funcionalidade | Caminho | Verbos | O que resolve |\n|---|---|---|---|\n| Clientes | `/api/clientes` | GET, POST, PUT, DELETE | Hoje o pedido guarda só o texto `customerName`. |\n| Produtos | `/api/produtos` | GET, POST, PUT, DELETE | Hoje o pedido guarda só o texto `productName`. |\n| Fornecedores | `/api/fornecedores` | GET, POST, PUT, DELETE | De quem a empresa compra cada produto. |\n| Estoque | `/api/estoques` | GET, PUT, POST | O pedido tem `quantity`, mas ninguém controla o saldo. |\n\n## Decisões\n\n1. **Formato da mensagem:** JSON em UTF-8, o mesmo do ERP. Datas em ISO 8601 (UTC); valores em reais, número com ponto decimal.\n2. **Tipo de comunicação:** síncrona (requisição e resposta). Cadastro e saldo são operações rápidas, e quem chama precisa da resposta na hora.\n3. **Interface:** REST sobre HTTP. A URL diz o recurso e o verbo diz a ação: GET consulta, POST cria, PUT substitui, DELETE exclui.\n4. **Contrato:** este arquivo, em OpenAPI 3.0.3.\n\n**Segurança:** chave de API no cabeçalho `X-API-Key`, a opção simples vista em aula, para uso interno e baixo risco.\n\n## Nomenclatura\n\n- Nomes em português, sem acento nem cedilha (`movimentacoes`, `dataCriacao`). Cabeçalhos HTTP ficam como no padrão (`X-API-Key`, `Location`).\n- URL: substantivo no plural, em minúsculas, nunca verbo — `/api/produtos`, e não `/api/criarProduto`.\n- Campos em camelCase. `id` é a chave do próprio registro; `idProduto` e `idFornecedor` apontam para outro registro. Dinheiro começa com `valor`; data e hora começam com `data`.\n- O corpo de entrada termina em `Requisicao` (`ProdutoRequisicao`); o registro devolvido leva o nome do recurso (`Produto`). POST e PUT usam o mesmo corpo.\n- `operationId` = verbo no infinitivo + recurso: `listar`, `buscar`, `criar`, `atualizar`, `excluir` (`buscarCliente`, `criarMovimentacao`).\n- Cada palavra significa uma coisa só: `quantidade` é quanto entra ou sai; `saldo` é quanto há no estoque.\n\n## Erros\n\nTodo erro devolve o mesmo corpo: `{ \"codigo\": \"...\", \"mensagem\": \"...\", \"campo\": \"...\" }`.\n`codigo` é fixo, para o sistema que chama decidir o que fazer; `mensagem` é para pessoas;\n`campo` só aparece em erro de validação.\n\n| Status | codigo | Quando acontece |\n|---|---|---|\n| 400 | `ERRO_VALIDACAO` | Campo ausente, tipo errado ou valor fora do limite. |\n| 401 | `NAO_AUTORIZADO` | Sem `X-API-Key` ou com chave inválida. |\n| 404 | `NAO_ENCONTRADO` | O id da URL não existe. |\n| 409 | `DOCUMENTO_DUPLICADO`, `SKU_DUPLICADO`, `SALDO_INSUFICIENTE`, `PRODUTO_COM_ESTOQUE`, `FORNECEDOR_COM_PRODUTOS` | A requisição está bem formada, mas esbarra em uma regra do negócio. |\n| 500 | `ERRO_INTERNO` | Falha inesperada do ERP. |\n"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5104",
+      "description": "ERP de exemplo rodando na máquina local"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Clientes",
+      "description": "Cadastro de quem compra. Substitui o texto livre `customerName` do pedido."
+    },
+    {
+      "name": "Produtos",
+      "description": "Cadastro do que a empresa vende, com código (SKU) e valor unitário. Substitui o texto livre `productName` do pedido."
+    },
+    {
+      "name": "Fornecedores",
+      "description": "Cadastro de quem vende os produtos para a empresa."
+    },
+    {
+      "name": "Estoque",
+      "description": "Saldo de cada produto e as entradas e saídas que alteram esse saldo."
+    }
+  ],
+  "security": [
+    {
+      "chaveApi": []
+    }
+  ],
+  "paths": {
+    "/api/clientes": {
+      "get": {
+        "tags": [
+          "Clientes"
+        ],
+        "operationId": "listarClientes",
+        "summary": "Lista os clientes",
+        "description": "Use para obter todos os clientes cadastrados. Retorna uma lista em ordem de `id`, vazia se não houver nenhum.",
+        "responses": {
+          "200": {
+            "description": "Lista de clientes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Cliente"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 1,
+                    "nome": "Maria Souza",
+                    "documento": "12345678909",
+                    "email": "maria.souza@example.com",
+                    "dataCriacao": "2026-12-01T13:30:00Z"
+                  },
+                  {
+                    "id": 2,
+                    "nome": "Mercado Bom Preço Ltda",
+                    "documento": "11222333000181",
+                    "email": "compras@bompreco.example.com",
+                    "dataCriacao": "2026-12-02T09:15:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Clientes"
+        ],
+        "operationId": "criarCliente",
+        "summary": "Cria um cliente",
+        "description": "Use para cadastrar um cliente novo. Retorna o cliente criado, com o `id` gerado pelo ERP.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClienteRequisicao"
+              },
+              "example": {
+                "nome": "Maria Souza",
+                "documento": "12345678909",
+                "email": "maria.souza@example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Cliente criado.",
+            "headers": {
+              "Location": {
+                "description": "Caminho do cliente criado.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/clientes/1"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cliente"
+                },
+                "example": {
+                  "id": 1,
+                  "nome": "Maria Souza",
+                  "documento": "12345678909",
+                  "email": "maria.souza@example.com",
+                  "dataCriacao": "2026-12-01T13:30:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErroValidacao"
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "409": {
+            "description": "Já existe cliente com este documento. Nada foi gravado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "documentoDuplicado": {
+                    "summary": "CPF ou CNPJ já cadastrado",
+                    "value": {
+                      "codigo": "DOCUMENTO_DUPLICADO",
+                      "mensagem": "Já existe um cliente com o documento 12345678909."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/clientes/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Clientes"
+        ],
+        "operationId": "buscarCliente",
+        "summary": "Busca um cliente pelo id",
+        "description": "Use quando já tiver o `id` do cliente. Retorna o cadastro completo.",
+        "responses": {
+          "200": {
+            "description": "Cliente encontrado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cliente"
+                },
+                "example": {
+                  "id": 1,
+                  "nome": "Maria Souza",
+                  "documento": "12345678909",
+                  "email": "maria.souza@example.com",
+                  "dataCriacao": "2026-12-01T13:30:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Clientes"
+        ],
+        "operationId": "atualizarCliente",
+        "summary": "Atualiza um cliente",
+        "description": "Use para corrigir o cadastro. Envie todos os campos; o que for enviado substitui o cadastro atual. Retorna o cliente atualizado.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClienteRequisicao"
+              },
+              "example": {
+                "nome": "Maria Souza Lima",
+                "documento": "12345678909",
+                "email": "maria.lima@example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cliente atualizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cliente"
+                },
+                "example": {
+                  "id": 1,
+                  "nome": "Maria Souza Lima",
+                  "documento": "12345678909",
+                  "email": "maria.lima@example.com",
+                  "dataCriacao": "2026-12-01T13:30:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErroValidacao"
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "409": {
+            "description": "O documento enviado já pertence a outro cliente. Nada foi alterado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "documentoDuplicado": {
+                    "summary": "CPF ou CNPJ de outro cliente",
+                    "value": {
+                      "codigo": "DOCUMENTO_DUPLICADO",
+                      "mensagem": "O documento 11222333000181 já pertence ao cliente 2."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Clientes"
+        ],
+        "operationId": "excluirCliente",
+        "summary": "Exclui um cliente",
+        "description": "Use para remover um cliente cadastrado por engano. Não retorna corpo.",
+        "responses": {
+          "204": {
+            "description": "Cliente excluído."
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/produtos": {
+      "get": {
+        "tags": [
+          "Produtos"
+        ],
+        "operationId": "listarProdutos",
+        "summary": "Lista os produtos",
+        "description": "Use para obter todos os produtos cadastrados. Retorna uma lista em ordem de `id`, vazia se não houver nenhum.",
+        "responses": {
+          "200": {
+            "description": "Lista de produtos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Produto"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 1,
+                    "sku": "TEC-001",
+                    "nome": "Teclado Mecânico",
+                    "valorUnitario": 160.00,
+                    "idFornecedor": 1,
+                    "dataCriacao": "2026-12-01T14:00:00Z"
+                  },
+                  {
+                    "id": 2,
+                    "sku": "MOU-002",
+                    "nome": "Mouse Sem Fio",
+                    "valorUnitario": 89.90,
+                    "idFornecedor": 1,
+                    "dataCriacao": "2026-12-01T14:05:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Produtos"
+        ],
+        "operationId": "criarProduto",
+        "summary": "Cria um produto",
+        "description": "Use para cadastrar um produto novo. Retorna o produto criado, com o `id` gerado pelo ERP. O estoque do produto nasce com saldo 0.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProdutoRequisicao"
+              },
+              "example": {
+                "sku": "TEC-001",
+                "nome": "Teclado Mecânico",
+                "valorUnitario": 160.00,
+                "idFornecedor": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Produto criado.",
+            "headers": {
+              "Location": {
+                "description": "Caminho do produto criado.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/produtos/1"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Produto"
+                },
+                "example": {
+                  "id": 1,
+                  "sku": "TEC-001",
+                  "nome": "Teclado Mecânico",
+                  "valorUnitario": 160.00,
+                  "idFornecedor": 1,
+                  "dataCriacao": "2026-12-01T14:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida. Corrija o campo indicado e envie de novo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "valorForaDoLimite": {
+                    "summary": "Valor unitário zero ou negativo",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O campo valorUnitario deve ser maior que zero.",
+                      "campo": "valorUnitario"
+                    }
+                  },
+                  "fornecedorInexistente": {
+                    "summary": "idFornecedor não cadastrado",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O fornecedor 99 não existe.",
+                      "campo": "idFornecedor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "409": {
+            "description": "Já existe produto com este SKU. Nada foi gravado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "skuDuplicado": {
+                    "summary": "SKU já cadastrado",
+                    "value": {
+                      "codigo": "SKU_DUPLICADO",
+                      "mensagem": "Já existe um produto com o SKU TEC-001."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/produtos/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Produtos"
+        ],
+        "operationId": "buscarProduto",
+        "summary": "Busca um produto pelo id",
+        "description": "Use quando já tiver o `id` do produto. Retorna o cadastro completo, com o valor unitário.",
+        "responses": {
+          "200": {
+            "description": "Produto encontrado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Produto"
+                },
+                "example": {
+                  "id": 1,
+                  "sku": "TEC-001",
+                  "nome": "Teclado Mecânico",
+                  "valorUnitario": 160.00,
+                  "idFornecedor": 1,
+                  "dataCriacao": "2026-12-01T14:00:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Produtos"
+        ],
+        "operationId": "atualizarProduto",
+        "summary": "Atualiza um produto",
+        "description": "Use para mudar nome, valor ou fornecedor. Envie todos os campos; o que for enviado substitui o cadastro atual. Retorna o produto atualizado.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProdutoRequisicao"
+              },
+              "example": {
+                "sku": "TEC-001",
+                "nome": "Teclado Mecânico",
+                "valorUnitario": 175.00,
+                "idFornecedor": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Produto atualizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Produto"
+                },
+                "example": {
+                  "id": 1,
+                  "sku": "TEC-001",
+                  "nome": "Teclado Mecânico",
+                  "valorUnitario": 175.00,
+                  "idFornecedor": 1,
+                  "dataCriacao": "2026-12-01T14:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida. Corrija o campo indicado e envie de novo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "valorForaDoLimite": {
+                    "summary": "Valor unitário zero ou negativo",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O campo valorUnitario deve ser maior que zero.",
+                      "campo": "valorUnitario"
+                    }
+                  },
+                  "fornecedorInexistente": {
+                    "summary": "idFornecedor não cadastrado",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O fornecedor 99 não existe.",
+                      "campo": "idFornecedor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "409": {
+            "description": "O SKU enviado já pertence a outro produto. Nada foi alterado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "skuDuplicado": {
+                    "summary": "SKU de outro produto",
+                    "value": {
+                      "codigo": "SKU_DUPLICADO",
+                      "mensagem": "O SKU MOU-002 já pertence ao produto 2."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Produtos"
+        ],
+        "operationId": "excluirProduto",
+        "summary": "Exclui um produto",
+        "description": "Use para remover um produto que saiu de linha. Só é permitido com saldo 0 no estoque. Não retorna corpo.",
+        "responses": {
+          "204": {
+            "description": "Produto excluído."
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "409": {
+            "description": "O produto ainda tem saldo em estoque. Nada foi excluído.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "produtoComEstoque": {
+                    "summary": "Saldo maior que zero",
+                    "value": {
+                      "codigo": "PRODUTO_COM_ESTOQUE",
+                      "mensagem": "O produto 1 tem 48 unidades em estoque. Zere o saldo antes de excluir."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/fornecedores": {
+      "get": {
+        "tags": [
+          "Fornecedores"
+        ],
+        "operationId": "listarFornecedores",
+        "summary": "Lista os fornecedores",
+        "description": "Use para obter todos os fornecedores cadastrados. Retorna uma lista em ordem de `id`, vazia se não houver nenhum.",
+        "responses": {
+          "200": {
+            "description": "Lista de fornecedores.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Fornecedor"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 1,
+                    "nome": "Distribuidora Teclas Ltda",
+                    "documento": "11444777000161",
+                    "email": "vendas@teclas.example.com",
+                    "dataCriacao": "2026-11-20T08:00:00Z"
+                  },
+                  {
+                    "id": 2,
+                    "nome": "Importadora Byte S.A.",
+                    "documento": "12345678000195",
+                    "email": "comercial@byte.example.com",
+                    "dataCriacao": "2026-11-25T11:40:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Fornecedores"
+        ],
+        "operationId": "criarFornecedor",
+        "summary": "Cria um fornecedor",
+        "description": "Use para cadastrar um fornecedor novo. Retorna o fornecedor criado, com o `id` gerado pelo ERP.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FornecedorRequisicao"
+              },
+              "example": {
+                "nome": "Distribuidora Teclas Ltda",
+                "documento": "11444777000161",
+                "email": "vendas@teclas.example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Fornecedor criado.",
+            "headers": {
+              "Location": {
+                "description": "Caminho do fornecedor criado.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/fornecedores/1"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fornecedor"
+                },
+                "example": {
+                  "id": 1,
+                  "nome": "Distribuidora Teclas Ltda",
+                  "documento": "11444777000161",
+                  "email": "vendas@teclas.example.com",
+                  "dataCriacao": "2026-11-20T08:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErroValidacao"
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "409": {
+            "description": "Já existe fornecedor com este documento. Nada foi gravado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "documentoDuplicado": {
+                    "summary": "CPF ou CNPJ já cadastrado",
+                    "value": {
+                      "codigo": "DOCUMENTO_DUPLICADO",
+                      "mensagem": "Já existe um fornecedor com o documento 11444777000161."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/fornecedores/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Fornecedores"
+        ],
+        "operationId": "buscarFornecedor",
+        "summary": "Busca um fornecedor pelo id",
+        "description": "Use quando já tiver o `id` do fornecedor, por exemplo o `idFornecedor` de um produto. Retorna o cadastro completo.",
+        "responses": {
+          "200": {
+            "description": "Fornecedor encontrado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fornecedor"
+                },
+                "example": {
+                  "id": 1,
+                  "nome": "Distribuidora Teclas Ltda",
+                  "documento": "11444777000161",
+                  "email": "vendas@teclas.example.com",
+                  "dataCriacao": "2026-11-20T08:00:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Fornecedores"
+        ],
+        "operationId": "atualizarFornecedor",
+        "summary": "Atualiza um fornecedor",
+        "description": "Use para corrigir o cadastro. Envie todos os campos; o que for enviado substitui o cadastro atual. Retorna o fornecedor atualizado.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FornecedorRequisicao"
+              },
+              "example": {
+                "nome": "Distribuidora Teclas Ltda",
+                "documento": "11444777000161",
+                "email": "pedidos@teclas.example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fornecedor atualizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fornecedor"
+                },
+                "example": {
+                  "id": 1,
+                  "nome": "Distribuidora Teclas Ltda",
+                  "documento": "11444777000161",
+                  "email": "pedidos@teclas.example.com",
+                  "dataCriacao": "2026-11-20T08:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErroValidacao"
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "409": {
+            "description": "O documento enviado já pertence a outro fornecedor. Nada foi alterado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "documentoDuplicado": {
+                    "summary": "CPF ou CNPJ de outro fornecedor",
+                    "value": {
+                      "codigo": "DOCUMENTO_DUPLICADO",
+                      "mensagem": "O documento 12345678000195 já pertence ao fornecedor 2."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Fornecedores"
+        ],
+        "operationId": "excluirFornecedor",
+        "summary": "Exclui um fornecedor",
+        "description": "Use para remover um fornecedor com quem a empresa não trabalha mais. Só é permitido se nenhum produto apontar para ele. Não retorna corpo.",
+        "responses": {
+          "204": {
+            "description": "Fornecedor excluído."
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "409": {
+            "description": "Há produtos ligados a este fornecedor. Nada foi excluído.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "fornecedorComProdutos": {
+                    "summary": "Fornecedor ainda tem produtos",
+                    "value": {
+                      "codigo": "FORNECEDOR_COM_PRODUTOS",
+                      "mensagem": "O fornecedor 1 tem 2 produtos. Troque o fornecedor desses produtos antes de excluir."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/estoques": {
+      "get": {
+        "tags": [
+          "Estoque"
+        ],
+        "operationId": "listarEstoques",
+        "summary": "Lista o saldo de todos os produtos",
+        "description": "Use para ver o estoque inteiro de uma vez. Retorna um item por produto, em ordem de `idProduto`.",
+        "responses": {
+          "200": {
+            "description": "Saldo de cada produto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Estoque"
+                  }
+                },
+                "example": [
+                  {
+                    "idProduto": 1,
+                    "nomeProduto": "Teclado Mecânico",
+                    "saldo": 48,
+                    "dataAtualizacao": "2026-12-05T16:20:00Z"
+                  },
+                  {
+                    "idProduto": 2,
+                    "nomeProduto": "Mouse Sem Fio",
+                    "saldo": 0,
+                    "dataAtualizacao": "2026-12-01T14:05:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/estoques/{idProduto}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdProduto"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Estoque"
+        ],
+        "operationId": "buscarEstoque",
+        "summary": "Busca o saldo de um produto",
+        "description": "Use antes de fechar um pedido, para saber se há quantidade suficiente. Retorna o saldo atual do produto.",
+        "responses": {
+          "200": {
+            "description": "Saldo do produto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Estoque"
+                },
+                "example": {
+                  "idProduto": 1,
+                  "nomeProduto": "Teclado Mecânico",
+                  "saldo": 48,
+                  "dataAtualizacao": "2026-12-05T16:20:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Estoque"
+        ],
+        "operationId": "atualizarEstoque",
+        "summary": "Atualiza o saldo de um produto",
+        "description": "Use depois de uma contagem de inventário, para gravar a quantidade contada. O `saldo` enviado substitui o saldo atual. Retorna o estoque atualizado.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstoqueRequisicao"
+              },
+              "example": {
+                "saldo": 50
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saldo atualizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Estoque"
+                },
+                "example": {
+                  "idProduto": 1,
+                  "nomeProduto": "Teclado Mecânico",
+                  "saldo": 50,
+                  "dataAtualizacao": "2026-12-07T10:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida. Corrija o campo indicado e envie de novo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "saldoNegativo": {
+                    "summary": "Saldo menor que zero",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O campo saldo não pode ser negativo.",
+                      "campo": "saldo"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    },
+    "/api/estoques/{idProduto}/movimentacoes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/IdProduto"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Estoque"
+        ],
+        "operationId": "criarMovimentacao",
+        "summary": "Cria uma entrada ou saída de estoque",
+        "description": "Use para registrar uma entrada (compra, devolução) ou uma saída (venda, perda). O ERP soma ou subtrai a `quantidade` do saldo. Retorna a movimentação criada, com o saldo que ficou.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovimentacaoRequisicao"
+              },
+              "examples": {
+                "saidaPorVenda": {
+                  "summary": "Saída de 2 unidades por venda",
+                  "value": {
+                    "tipo": "Saida",
+                    "quantidade": 2,
+                    "motivo": "Venda do pedido 15"
+                  }
+                },
+                "entradaPorCompra": {
+                  "summary": "Entrada de 20 unidades por compra",
+                  "value": {
+                    "tipo": "Entrada",
+                    "quantidade": 20,
+                    "motivo": "Compra do fornecedor 1"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Movimentação criada e saldo atualizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Movimentacao"
+                },
+                "example": {
+                  "id": 12,
+                  "idProduto": 1,
+                  "tipo": "Saida",
+                  "quantidade": 2,
+                  "motivo": "Venda do pedido 15",
+                  "saldo": 46,
+                  "dataCriacao": "2026-12-07T10:05:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida. Corrija o campo indicado e envie de novo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "quantidadeForaDoLimite": {
+                    "summary": "Quantidade zero ou negativa",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O campo quantidade deve ser maior que zero.",
+                      "campo": "quantidade"
+                    }
+                  },
+                  "tipoDesconhecido": {
+                    "summary": "Tipo diferente de Entrada e Saida",
+                    "value": {
+                      "codigo": "ERRO_VALIDACAO",
+                      "mensagem": "O campo tipo deve ser Entrada ou Saida.",
+                      "campo": "tipo"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NaoAutorizado"
+          },
+          "404": {
+            "$ref": "#/components/responses/NaoEncontrado"
+          },
+          "409": {
+            "description": "A saída pede mais do que há no estoque. Nada foi gravado e o saldo não mudou.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erro"
+                },
+                "examples": {
+                  "saldoInsuficiente": {
+                    "summary": "Saída maior que o saldo",
+                    "value": {
+                      "codigo": "SALDO_INSUFICIENTE",
+                      "mensagem": "O produto 1 tem 48 unidades e a saída pede 60."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErroInterno"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "chaveApi": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Chave que identifica o sistema que está chamando. Vai em todas as requisições."
+      }
+    },
+    "parameters": {
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Identificador do registro, gerado pelo ERP na criação.",
+        "schema": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1
+        },
+        "example": 1
+      },
+      "IdProduto": {
+        "name": "idProduto",
+        "in": "path",
+        "required": true,
+        "description": "Identificador do produto dono do estoque (o `id` de Produtos).",
+        "schema": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1
+        },
+        "example": 1
+      }
+    },
+    "responses": {
+      "ErroValidacao": {
+        "description": "Requisição inválida. Corrija o campo indicado e envie de novo.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erro"
+            },
+            "examples": {
+              "campoObrigatorio": {
+                "summary": "Campo obrigatório ausente",
+                "value": {
+                  "codigo": "ERRO_VALIDACAO",
+                  "mensagem": "O campo nome é obrigatório.",
+                  "campo": "nome"
+                }
+              },
+              "documentoInvalido": {
+                "summary": "Documento fora do formato",
+                "value": {
+                  "codigo": "ERRO_VALIDACAO",
+                  "mensagem": "O campo documento deve ter 11 (CPF) ou 14 (CNPJ) posições, sem pontuação.",
+                  "campo": "documento"
+                }
+              }
+            }
+          }
+        }
+      },
+      "NaoAutorizado": {
+        "description": "Cabeçalho `X-API-Key` ausente ou com chave inválida.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erro"
+            },
+            "examples": {
+              "naoAutorizado": {
+                "summary": "Chave ausente ou inválida",
+                "value": {
+                  "codigo": "NAO_AUTORIZADO",
+                  "mensagem": "Cabeçalho X-API-Key ausente ou com chave inválida."
+                }
+              }
+            }
+          }
+        }
+      },
+      "NaoEncontrado": {
+        "description": "Não existe registro com o id informado na URL.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erro"
+            },
+            "examples": {
+              "naoEncontrado": {
+                "summary": "Id inexistente",
+                "value": {
+                  "codigo": "NAO_ENCONTRADO",
+                  "mensagem": "Nenhum registro encontrado com o id 99."
+                }
+              }
+            }
+          }
+        }
+      },
+      "ErroInterno": {
+        "description": "Falha inesperada do ERP. A requisição pode ser repetida mais tarde.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erro"
+            },
+            "examples": {
+              "erroInterno": {
+                "summary": "Falha inesperada",
+                "value": {
+                  "codigo": "ERRO_INTERNO",
+                  "mensagem": "Erro inesperado no ERP. Tente de novo em alguns instantes."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Documento": {
+        "type": "string",
+        "pattern": "^(\\d{11}|[A-Z0-9]{12}\\d{2})$",
+        "description": "CPF (11 dígitos) ou CNPJ (14 posições, aceita o CNPJ alfanumérico), sem ponto, barra ou traço."
+      },
+      "Cliente": {
+        "type": "object",
+        "description": "Cliente cadastrado no ERP.",
+        "required": [
+          "id",
+          "nome",
+          "documento",
+          "email",
+          "dataCriacao"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador do cliente, gerado pelo ERP."
+          },
+          "nome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Nome da pessoa ou razão social da empresa."
+          },
+          "documento": {
+            "$ref": "#/components/schemas/Documento"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100,
+            "description": "E-mail de contato."
+          },
+          "dataCriacao": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data e hora (UTC) em que o cadastro foi criado."
+          }
+        }
+      },
+      "ClienteRequisicao": {
+        "type": "object",
+        "description": "Dados para criar ou atualizar um cliente. Todos os campos são obrigatórios.",
+        "additionalProperties": false,
+        "required": [
+          "nome",
+          "documento",
+          "email"
+        ],
+        "properties": {
+          "nome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Nome da pessoa ou razão social da empresa."
+          },
+          "documento": {
+            "$ref": "#/components/schemas/Documento"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100,
+            "description": "E-mail de contato."
+          }
+        }
+      },
+      "Produto": {
+        "type": "object",
+        "description": "Produto que a empresa vende.",
+        "required": [
+          "id",
+          "sku",
+          "nome",
+          "valorUnitario",
+          "idFornecedor",
+          "dataCriacao"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador do produto, gerado pelo ERP."
+          },
+          "sku": {
+            "type": "string",
+            "pattern": "^[A-Z0-9-]{3,20}$",
+            "description": "Código do produto definido pela empresa. Não se repete."
+          },
+          "nome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Nome do produto, como aparece no pedido."
+          },
+          "valorUnitario": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.01,
+            "description": "Preço de venda de uma unidade, em reais."
+          },
+          "idFornecedor": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador do fornecedor de quem a empresa compra o produto (o `id` de Fornecedores)."
+          },
+          "dataCriacao": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data e hora (UTC) em que o cadastro foi criado."
+          }
+        }
+      },
+      "ProdutoRequisicao": {
+        "type": "object",
+        "description": "Dados para criar ou atualizar um produto. Todos os campos são obrigatórios.",
+        "additionalProperties": false,
+        "required": [
+          "sku",
+          "nome",
+          "valorUnitario",
+          "idFornecedor"
+        ],
+        "properties": {
+          "sku": {
+            "type": "string",
+            "pattern": "^[A-Z0-9-]{3,20}$",
+            "description": "Código do produto definido pela empresa. Não se repete."
+          },
+          "nome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Nome do produto, como aparece no pedido."
+          },
+          "valorUnitario": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.01,
+            "description": "Preço de venda de uma unidade, em reais."
+          },
+          "idFornecedor": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador de um fornecedor já cadastrado."
+          }
+        }
+      },
+      "Fornecedor": {
+        "type": "object",
+        "description": "Fornecedor cadastrado no ERP.",
+        "required": [
+          "id",
+          "nome",
+          "documento",
+          "email",
+          "dataCriacao"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador do fornecedor, gerado pelo ERP."
+          },
+          "nome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Razão social ou nome do fornecedor."
+          },
+          "documento": {
+            "$ref": "#/components/schemas/Documento"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100,
+            "description": "E-mail para envio de pedidos de compra."
+          },
+          "dataCriacao": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data e hora (UTC) em que o cadastro foi criado."
+          }
+        }
+      },
+      "FornecedorRequisicao": {
+        "type": "object",
+        "description": "Dados para criar ou atualizar um fornecedor. Todos os campos são obrigatórios.",
+        "additionalProperties": false,
+        "required": [
+          "nome",
+          "documento",
+          "email"
+        ],
+        "properties": {
+          "nome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Razão social ou nome do fornecedor."
+          },
+          "documento": {
+            "$ref": "#/components/schemas/Documento"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100,
+            "description": "E-mail para envio de pedidos de compra."
+          }
+        }
+      },
+      "Estoque": {
+        "type": "object",
+        "description": "Saldo de um produto. Existe um registro por produto, criado junto com o produto.",
+        "required": [
+          "idProduto",
+          "nomeProduto",
+          "saldo",
+          "dataAtualizacao"
+        ],
+        "properties": {
+          "idProduto": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador do produto (o `id` de Produtos)."
+          },
+          "nomeProduto": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Nome do produto, repetido aqui para facilitar a leitura."
+          },
+          "saldo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Quantidade de unidades disponíveis agora. Nunca fica negativo."
+          },
+          "dataAtualizacao": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data e hora (UTC) da última mudança no saldo."
+          }
+        }
+      },
+      "EstoqueRequisicao": {
+        "type": "object",
+        "description": "Saldo contado no inventário.",
+        "additionalProperties": false,
+        "required": [
+          "saldo"
+        ],
+        "properties": {
+          "saldo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Quantidade de unidades contadas. Substitui o saldo atual."
+          }
+        }
+      },
+      "Movimentacao": {
+        "type": "object",
+        "description": "Entrada ou saída de unidades de um produto.",
+        "required": [
+          "id",
+          "idProduto",
+          "tipo",
+          "quantidade",
+          "motivo",
+          "saldo",
+          "dataCriacao"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador da movimentação, gerado pelo ERP."
+          },
+          "idProduto": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Identificador do produto movimentado."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "Entrada",
+              "Saida"
+            ],
+            "description": "`Entrada` soma ao saldo; `Saida` subtrai do saldo."
+          },
+          "quantidade": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Quantas unidades entraram ou saíram."
+          },
+          "motivo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Por que o estoque mudou."
+          },
+          "saldo": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Saldo do produto depois desta movimentação."
+          },
+          "dataCriacao": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data e hora (UTC) em que a movimentação foi registrada."
+          }
+        }
+      },
+      "MovimentacaoRequisicao": {
+        "type": "object",
+        "description": "Dados para registrar uma entrada ou saída. Todos os campos são obrigatórios.",
+        "additionalProperties": false,
+        "required": [
+          "tipo",
+          "quantidade",
+          "motivo"
+        ],
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "Entrada",
+              "Saida"
+            ],
+            "description": "`Entrada` soma ao saldo; `Saida` subtrai do saldo."
+          },
+          "quantidade": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "description": "Quantas unidades entram ou saem. Sempre maior que zero."
+          },
+          "motivo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Por que o estoque está mudando (venda, compra, devolução, perda)."
+          }
+        }
+      },
+      "Erro": {
+        "type": "object",
+        "description": "Corpo de toda resposta de erro. Os exemplos ficam em cada resposta, não aqui, para que cada erro mostre o seu próprio código.",
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "enum": [
+              "ERRO_VALIDACAO",
+              "NAO_AUTORIZADO",
+              "NAO_ENCONTRADO",
+              "DOCUMENTO_DUPLICADO",
+              "SKU_DUPLICADO",
+              "SALDO_INSUFICIENTE",
+              "PRODUTO_COM_ESTOQUE",
+              "FORNECEDOR_COM_PRODUTOS",
+              "ERRO_INTERNO"
+            ],
+            "description": "Código fixo do erro. É por ele que o sistema que chama decide o que fazer."
+          },
+          "mensagem": {
+            "type": "string",
+            "description": "Explicação do erro para uma pessoa ler."
+          },
+          "campo": {
+            "type": "string",
+            "description": "Nome do campo com problema. Só aparece quando o código é `ERRO_VALIDACAO`."
+          }
+        }
+      }
+    }
+  }
+}
