@@ -1,5 +1,8 @@
 # macOS
 .DS_Store
 
+# Pacotes gerados para envio no Portal
+*.zip
+
 # Versão anterior do trabalho (financeira); não faz parte da entrega
 versao-financeira/

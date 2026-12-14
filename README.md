@@ -7,6 +7,8 @@ Contrato de integração, em JSON (OpenAPI 3.0.3), de 4 funcionalidades novas pa
 - **Entrega:** [contrato-erp.json](contrato-erp.json)
 - **Referência (ERP do professor):** <https://github.com/op1154/integration> — hoje só tem Pedidos, em `/api/orders`
 
+> Trabalho seguinte da disciplina: [Integração com GraphQL para criar pedidos](graphql-pedidos/).
+
 ## O que foi pedido
 
 Lab "Do formato de dados ao contrato de integração":
